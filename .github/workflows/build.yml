@@ -23,6 +23,25 @@ jobs:
       - name: Generate Android project
         run: flutter create . --platforms=android --project-name rem_music
 
+      - name: Add audio permissions
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
+
+          permissions = """
+              <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+          """
+
+          if "android.permission.READ_MEDIA_AUDIO" not in s:
+              s = s.replace("<application", permissions + "\n    <application", 1)
+
+          p.write_text(s)
+          PY
+
       - name: Install dependencies
         run: flutter pub get
 
