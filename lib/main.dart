@@ -1,6 +1,8 @@
 
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:just_audio/just_audioimport 'dart:async';
+import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:local_audio_scan/local_audio_scan.dart';
 
@@ -51,6 +53,7 @@ class _MusicHomePageState extends State<MusicHomePage> {
 
   AudioTrack? get _currentTrack {
     if (_currentIndex == null ||
+        _currentIndex! < 0 ||
         _currentIndex! >= _tracks.length) {
       return null;
     }
@@ -64,6 +67,8 @@ class _MusicHomePageState extends State<MusicHomePage> {
   }
 
   Future<void> _scanMusic() async {
+    if (_loading) return;
+
     setState(() {
       _loading = true;
       _error = null;
@@ -159,7 +164,7 @@ class _MusicHomePageState extends State<MusicHomePage> {
   }
 
   void _openFullPlayer() {
-    if (_currentIndex == null || _currentTrack == null) return;
+    if (_currentTrack == null || _currentIndex == null) return;
 
     Navigator.push(
       context,
@@ -374,6 +379,334 @@ class _MusicHomePageState extends State<MusicHomePage> {
           decoration: BoxDecoration(
             color: const Color(0xFF191919),
             borderRadius: BorderRadius.circular(18),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.smartphone_rounded, size: 25),
+                  SizedBox(width: 10),
+                  Text(
+                    'MY PHONE',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1.5,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '${_tracks.length} songs on this device',
+                style: const TextStyle(color: Colors.white54),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: _loading ? null : _scanMusic,
+                  icon: const Icon(Icons.folder_open_rounded),
+                  label: Text(_loading ? 'Scanning...' : 'SCAN MY PHONE'),
+                ),
+              ),
+              if (_loading)
+                const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(16),
+                    child: CircularProgressIndicator(),
+                  ),
+                )
+              else if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(
+                    _error!,
+                    style: const TextStyle(color: Colors.white54),
+                  ),
+                )
+              else
+                _trackList(_tracks),
+            ],
+          ),
+        ),
+        const SizedBox(height: 28),
+        const Row(
+          children: [
+            Icon(Icons.favorite_rounded, color: Colors.redAccent),
+            SizedBox(width: 10),
+            Text(
+              'FAVORITES',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1.5,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _trackList(favoriteTracks),
+      ],
+    );
+  }
+
+  Widget _settingsPage() {
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        const Text(
+          'SETTINGS',
+          style: TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+        const SizedBox(height: 24),
+        ListTile(
+          leading: const Icon(Icons.folder_open_rounded),
+          title: const Text('Scan local music'),
+          subtitle: const Text('Find audio files on this device'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _loading ? null : _scanMusic,
+        ),
+        ListTile(
+          leading: const Icon(Icons.music_note_rounded),
+          title: const Text('Music files'),
+          trailing: Text('${_tracks.length}'),
+        ),
+        ListTile(
+          leading: const Icon(Icons.favorite_rounded),
+          title: const Text('Favorite songs'),
+          trailing: Text('${_favorites.length}'),
+        ),
+        const Divider(color: Colors.white12),
+        const ListTile(
+          leading: Icon(Icons.info_outline_rounded),
+          title: Text('Rem MUSIC'),
+          subtitle: Text('Personal Offline Music Player'),
+        ),
+      ],
+    );
+  }
+
+  Widget _miniPlayer() {
+    final track = _currentTrack;
+    if (track == null) return const SizedBox.shrink();
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      color: const Color(0xFF191919),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              InkWell(
+                onTap: _openFullPlayer,
+                child: _artwork(track, size: 42),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: InkWell(
+                  onTap: _openFullPlayer,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        track.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        track.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white54,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              IconButton(
+                onPressed: _previousTrack,
+                icon: const Icon(Icons.skip_previous_rounded),
+              ),
+              StreamBuilder<PlayerState>(
+                stream: _player.playerStateStream,
+                builder: (context, snapshot) {
+                  final playing = snapshot.data?.playing ?? false;
+                  return IconButton(
+                    onPressed: _togglePlayback,
+                    icon: Icon(
+                      playing
+                          ? Icons.pause_circle_filled_rounded
+                          : Icons.play_circle_fill_rounded,
+                      size: 34,
+                    ),
+                  );
+                },
+              ),
+              IconButton(
+                onPressed: _nextTrack,
+                icon: const Icon(Icons.skip_next_rounded),
+              ),
+            ],
+          ),
+          StreamBuilder<Duration>(
+            stream: _player.positionStream,
+            initialData: Duration.zero,
+            builder: (context, snapshot) {
+              final position = snapshot.data ?? Duration.zero;
+              final total = _player.duration ?? Duration.zero;
+              final max = total.inMilliseconds > 0
+                  ? total.inMilliseconds.toDouble()
+                  : 1.0;
+              final value = position.inMilliseconds
+                  .clamp(
+                    0,
+                    total.inMilliseconds > 0
+                        ? total.inMilliseconds
+                        : 1,
+                  )
+                  .toDouble();
+
+              return Slider(
+                value: value,
+                max: max,
+                onChanged: total.inMilliseconds <= 0
+                    ? null
+                    : (v) => _player.seek(
+                          Duration(milliseconds: v.round()),
+                        ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<Widget> pages = [
+      _homePage(),
+      _libraryPage(),
+      _settingsPage(),
+    ];
+
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF080808),
+        title: const Text(
+          'REM MUSIC',
+          style: TextStyle(
+            fontWeight: FontWeight.w900,
+            letterSpacing: 2,
+          ),
+        ),
+        actions: [
+          IconButton(
+            onPressed: () {
+              showSearch(
+                context: context,
+                delegate: TrackSearchDelegate(
+                  tracks: _tracks,
+                  onPlay: _playTrack,
+                ),
+              );
+            },
+            icon: const Icon(Icons.search_rounded),
+            tooltip: 'Search music on phone',
+          ),
+          IconButton(
+            onPressed: _loading ? null : _scanMusic,
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Rescan phone music',
+          ),
+        ],
+      ),
+      body: IndexedStack(
+        index: _tabIndex,
+        children: pages,
+      ),
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_currentTrack != null) _miniPlayer(),
+          NavigationBar(
+            backgroundColor: const Color(0xFF111111),
+            indicatorColor: Colors.white12,
+            selectedIndex: _tabIndex,
+            onDestinationSelected: (index) {
+              setState(() => _tabIndex = index);
+            },
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.home_rounded),
+                label: 'Home',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.library_music_rounded),
+                label: 'Library',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.settings_rounded),
+                label: 'Settings',
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// SEARCH LOCAL MUSIC
+
+class TrackSearchDelegate extends SearchDelegate<void> {
+  final List<AudioTrack> tracks;
+  final Future<void> Function(int) onPlay;
+
+  TrackSearchDelegate({
+    required this.tracks,
+    required this.onPlay,
+  });
+
+  @override
+  String get searchFieldLabel => 'Search music on My Phone';
+
+  @override
+  List<Widget> buildActions(BuildContext context) {
+    return [
+      IconButton(
+        onPressed: () => query = '',
+        icon: const Icon(Icons.clear_rounded),
+      ),
+    ];
+  }
+
+  @override
+  Widget buildLeading(BuildContext context) {
+    return IconButton(
+      onPressed: () => close(context, null),
+      icon: const Icon(Icons.arrow_back_rounded),
+    );
+  }
+
+  @override
+  Widget buildResults(BuildContext context) => _results();
+
+  @override
+  Widget buildSuggestions(BuildContext context) => _results();
+
+  Widget _results() {
+    fin.circular(18),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
