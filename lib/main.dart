@@ -1,5 +1,8 @@
 
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:local_audio_scan/local_audio_scan.dart';
 
 void main() {
   runApp(const RemMusicApp());
@@ -27,17 +30,498 @@ class RemMusicApp extends StatelessWidget {
   }
 }
 
-class MusicHomePage extends StatelessWidget {
+class MusicHomePage extends StatefulWidget {
   const MusicHomePage({super.key});
 
-  static const tracks = [
-    ('Midnight City', 'M83', '04:03'),
-    ('After Dark', 'Mr.Kitty', '04:17'),
-    ('Snowfall', 'Øneheart', '02:38'),
-  ];
+  @override
+  State<MusicHomePage> createState() => _MusicHomePageState();
+}
+
+class _MusicHomePageState extends State<MusicHomePage> {
+  final LocalAudioScanner _scanner = LocalAudioScanner();
+  final AudioPlayer _player = AudioPlayer();
+
+  List<AudioTrack> _tracks = [];
+  final Set<String> _favorites = {};
+
+  bool _loading = false;
+  String? _error;
+  int _tabIndex = 0;
+  int? _currentIndex;
+
+  AudioTrack? get _currentTrack {
+    if (_currentIndex == null ||
+        _currentIndex! >= _tracks.length) {
+      return null;
+    }
+    return _tracks[_currentIndex!];
+  }
+
+  @override
+  void dispose() {
+    _player.dispose();
+    super.dispose();
+  }
+
+  Future<void> _scanMusic() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+
+    try {
+      final allowed = await _scanner.requestPermission();
+
+      if (!allowed) {
+        setState(() {
+          _error = 'Music permission denied. Please allow access.';
+          _loading = false;
+        });
+        return;
+      }
+
+      final result = await _scanner.scanTracks(
+        filterJunkAudio: true,
+      );
+
+      result.sort(
+        (a, b) => a.title.toLowerCase().compareTo(
+              b.title.toLowerCase(),
+            ),
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _tracks = result;
+        _loading = false;
+        _error = result.isEmpty
+            ? 'No music found on this device.'
+            : null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Unable to scan music: $e';
+      });
+    }
+  }
+
+  Future<void> _playTrack(int index) async {
+    if (index < 0 || index >= _tracks.length) return;
+
+    final track = _tracks[index];
+
+    try {
+      setState(() => _currentIndex = index);
+
+      await _player.setFilePath(track.filePath);
+      unawaited(_player.play());
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Cannot play this track: $e')),
+      );
+    }
+  }
+
+  Future<void> _togglePlayback() async {
+    if (_currentTrack == null) return;
+
+    if (_player.playing) {
+      await _player.pause();
+    } else {
+      unawaited(_player.play());
+    }
+  }
+
+  Future<void> _nextTrack() async {
+    if (_currentIndex == null || _tracks.isEmpty) return;
+
+    final next = (_currentIndex! + 1) % _tracks.length;
+    await _playTrack(next);
+  }
+
+  Future<void> _previousTrack() async {
+    if (_currentIndex == null || _tracks.isEmpty) return;
+
+    final previous =
+        (_currentIndex! - 1 + _tracks.length) % _tracks.length;
+    await _playTrack(previous);
+  }
+
+  void _toggleFavorite(AudioTrack track) {
+    setState(() {
+      if (_favorites.contains(track.id)) {
+        _favorites.remove(track.id);
+      } else {
+        _favorites.add(track.id);
+      }
+    });
+  }
+
+  Widget _artwork(AudioTrack track, {double size = 48}) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: track.artwork != null
+          ? Image.memory(
+              track.artwork!,
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+            )
+          : Container(
+              width: size,
+              height: size,
+              color: const Color(0xFF242424),
+              child: const Icon(Icons.music_note_rounded),
+            ),
+    );
+  }
+
+  String _formatDuration(int milliseconds) {
+    final duration = Duration(milliseconds: milliseconds);
+    final minutes = duration.inMinutes;
+    final seconds = duration.inSeconds.remainder(60);
+    return '$minutes:${seconds.toString().padLeft(2, '0')}';
+  }
+
+  Widget _trackList(List<AudioTrack> tracks) {
+    if (tracks.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.all(24),
+        child: Center(
+          child: Text(
+            'No songs here yet.',
+            style: TextStyle(color: Colors.white54),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      children: tracks.map((track) {
+        final index = _tracks.indexWhere(
+          (item) => item.id == track.id,
+        );
+
+        return ListTile(
+          contentPadding: EdgeInsets.zero,
+          onTap: index == -1 ? null : () => _playTrack(index),
+          leading: _artwork(track),
+          title: Text(
+            track.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          subtitle: Text(
+            track.artist,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white54),
+          ),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                onPressed: () => _toggleFavorite(track),
+                icon: Icon(
+                  _favorites.contains(track.id)
+                      ? Icons.favorite
+                      : Icons.favorite_border,
+                  color: _favorites.contains(track.id)
+                      ? Colors.redAccent
+                      : Colors.white54,
+                ),
+              ),
+              Text(
+                _formatDuration(track.duration),
+                style: const TextStyle(
+                  color: Colors.white38,
+                  fontSize: 11,
+                ),
+              ),
+            ],
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _homePage() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+      children: [
+        const Text(
+          'YOUR SOUND. YOUR SPACE.',
+          style: TextStyle(
+            color: Colors.white54,
+            fontSize: 11,
+            letterSpacing: 2.2,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 18),
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: const Color(0xFF1B1B1B),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: Colors.white12),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.graphic_eq_rounded, size: 34),
+              const SizedBox(height: 22),
+              const Text(
+                'Your music,\nno limits.',
+                style: TextStyle(
+                  fontSize: 30,
+                  height: 1.05,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'Your personal offline music space.',
+                style: TextStyle(color: Colors.white60),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _loading ? null : _scanMusic,
+                  icon: const Icon(Icons.folder_open_rounded),
+                  label: Text(
+                    _loading ? 'Scanning...' : 'SCAN MY MUSIC',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 28),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text(
+              'YOUR MUSIC',
+              style: TextStyle(
+                fontSize: 12,
+                letterSpacing: 1.8,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Text(
+              '${_tracks.length} TRACKS',
+              style: const TextStyle(
+                color: Colors.white38,
+                fontSize: 11,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (_loading)
+          const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: CircularProgressIndicator(),
+            ),
+          )
+        else if (_error != null)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              _error!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white54),
+            ),
+          )
+        else
+          _trackList(_tracks),
+      ],
+    );
+  }
+
+  Widget _libraryPage() {
+    final favoriteTracks = _tracks
+        .where((track) => _favorites.contains(track.id))
+        .toList();
+
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        const Text(
+          'YOUR LIBRARY',
+          style: TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1,
+          ),
+        ),
+        const SizedBox(height: 24),
+        const Row(
+          children: [
+            Icon(Icons.favorite_rounded, color: Colors.redAccent),
+            SizedBox(width: 10),
+            Text(
+              'FAVORITES',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1.5,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _trackList(favoriteTracks),
+      ],
+    );
+  }
+
+  Widget _settingsPage() {
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        const Text(
+          'SETTINGS',
+          style: TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+        const SizedBox(height: 24),
+        ListTile(
+          leading: const Icon(Icons.folder_open_rounded),
+          title: const Text('Scan local music'),
+          subtitle: const Text('Find audio files on this device'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _loading ? null : _scanMusic,
+        ),
+        ListTile(
+          leading: const Icon(Icons.music_note_rounded),
+          title: const Text('Music files'),
+          trailing: Text('${_tracks.length}'),
+        ),
+        ListTile(
+          leading: const Icon(Icons.favorite_rounded),
+          title: const Text('Favorite songs'),
+          trailing: Text('${_favorites.length}'),
+        ),
+        const Divider(color: Colors.white12),
+        const ListTile(
+          leading: Icon(Icons.info_outline_rounded),
+          title: Text('Rem MUSIC'),
+          subtitle: Text('Personal Offline Music Player'),
+        ),
+      ],
+    );
+  }
+
+  Widget _miniPlayer() {
+    final track = _currentTrack;
+    if (track == null) return const SizedBox.shrink();
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      color: const Color(0xFF191919),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              _artwork(track, size: 42),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      track.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      track.artist,
+                      style: const TextStyle(
+                        color: Colors.white54,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                onPressed: _previousTrack,
+                icon: const Icon(Icons.skip_previous_rounded),
+              ),
+              StreamBuilder<PlayerState>(
+                stream: _player.playerStateStream,
+                builder: (context, snapshot) {
+                  final playing = snapshot.data?.playing ?? false;
+                  return IconButton(
+                    onPressed: _togglePlayback,
+                    icon: Icon(
+                      playing
+                          ? Icons.pause_circle_filled_rounded
+                          : Icons.play_circle_fill_rounded,
+                      size: 34,
+                    ),
+                  );
+                },
+              ),
+              IconButton(
+                onPressed: _nextTrack,
+                icon: const Icon(Icons.skip_next_rounded),
+              ),
+            ],
+          ),
+          StreamBuilder<Duration>(
+            stream: _player.positionStream,
+            initialData: Duration.zero,
+            builder: (context, snapshot) {
+              final position = snapshot.data ?? Duration.zero;
+              final total = _player.duration ?? Duration.zero;
+              final max = total.inMilliseconds > 0
+                  ? total.inMilliseconds.toDouble()
+                  : 1.0;
+              final value = position.inMilliseconds
+                  .clamp(0, total.inMilliseconds > 0
+                      ? total.inMilliseconds
+                      : 1)
+                  .toDouble();
+
+              return Slider(
+                value: value,
+                max: max,
+                onChanged: total.inMilliseconds <= 0
+                    ? null
+                    : (v) => _player.seek(
+                          Duration(milliseconds: v.round()),
+                        ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final pages = [
+      _homePage(),
+      _libraryPage(),
+      _settingsPage(),
+    ];
+
     return Scaffold(
       appBar: AppBar(
         backgroundColor: const Color(0xFF080808),
@@ -50,169 +534,41 @@ class MusicHomePage extends StatelessWidget {
         ),
         actions: [
           IconButton(
-            onPressed: () {},
-            icon: const Icon(Icons.search_rounded),
+            onPressed: _loading ? null : _scanMusic,
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Rescan music',
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 120),
+      body: IndexedStack(
+        index: _tabIndex,
+        children: pages,
+      ),
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          const Text(
-            'YOUR SOUND. YOUR SPACE.',
-            style: TextStyle(
-              color: Colors.white54,
-              fontSize: 11,
-              letterSpacing: 2.2,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 18),
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: const Color(0xFF1B1B1B),
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: Colors.white12),
-            ),
-            child: const Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Icons.graphic_eq_rounded, size: 34),
-                SizedBox(height: 22),
-                Text(
-                  'Your music,\nno limits.',
-                  style: TextStyle(
-                    fontSize: 30,
-                    height: 1.05,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                SizedBox(height: 10),
-                Text(
-                  'A personal music space is being built.',
-                  style: TextStyle(color: Colors.white60),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 28),
-          const Text(
-            'RECENTLY PLAYED',
-            style: TextStyle(
-              fontSize: 12,
-              letterSpacing: 1.8,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 12),
-          ...tracks.map(
-            (track) => ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF242424),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Icon(Icons.music_note_rounded),
+          if (_currentTrack != null) _miniPlayer(),
+          NavigationBar(
+            backgroundColor: const Color(0xFF111111),
+            indicatorColor: Colors.white12,
+            selectedIndex: _tabIndex,
+            onDestinationSelected: (index) {
+              setState(() => _tabIndex = index);
+            },
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.home_rounded),
+                label: 'Home',
               ),
-              title: Text(
-                track.$1,
-                style: const TextStyle(fontWeight: FontWeight.w700),
+              NavigationDestination(
+                icon: Icon(Icons.library_music_rounded),
+                label: 'Library',
               ),
-              subtitle: Text(
-                track.$2,
-                style: const TextStyle(color: Colors.white54),
-              ),
-              trailing: Text(
-                track.$3,
-                style: const TextStyle(color: Colors.white38),
-              ),
-            ),
-          ),
-          const SizedBox(height: 24),
-          const Text(
-            'LIBRARY',
-            style: TextStyle(
-              fontSize: 12,
-              letterSpacing: 1.8,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 12),
-          const Row(
-            children: [
-              Expanded(
-                child: _LibraryTile(
-                  icon: Icons.favorite_rounded,
-                  label: 'Favorites',
-                ),
-              ),
-              SizedBox(width: 12),
-              Expanded(
-                child: _LibraryTile(
-                  icon: Icons.queue_music_rounded,
-                  label: 'Playlists',
-                ),
+              NavigationDestination(
+                icon: Icon(Icons.settings_rounded),
+                label: 'Settings',
               ),
             ],
-          ),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        backgroundColor: const Color(0xFF111111),
-        indicatorColor: Colors.white12,
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.home_rounded),
-            label: 'Home',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.library_music_rounded),
-            label: 'Library',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_rounded),
-            label: 'Settings',
-          ),
-        ],
-        selectedIndex: 0,
-        onDestinationSelected: (_) {},
-      ),
-    );
-  }
-}
-
-class _LibraryTile extends StatelessWidget {
-  const _LibraryTile({
-    required this.icon,
-    required this.label,
-  });
-
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        vertical: 20,
-        horizontal: 14,
-      ),
-      decoration: BoxDecoration(
-        color: const Color(0xFF171717),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white10),
-      ),
-      child: Column(
-        children: [
-          Icon(icon, size: 26),
-          const SizedBox(height: 9),
-          Text(
-            label,
-            style: const TextStyle(fontWeight: FontWeight.w700),
           ),
         ],
       ),
