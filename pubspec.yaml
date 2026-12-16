@@ -1,7 +1,8 @@
+
 name: rem_music
-description: A personal offline music player for Android.
+description: Personal offline music player.
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.0+2
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -9,6 +10,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+
+  just_audio: ^0.10.5
+  local_audio_scan: ^2.0.0
 
 dev_dependencies:
   flutter_test:
